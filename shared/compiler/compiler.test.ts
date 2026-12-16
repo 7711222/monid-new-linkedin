@@ -201,6 +201,52 @@ Deno.test("closed-term lint rejects free identifiers, allows params/locals/white
     assert(threw, "expected free-identifier error");
 });
 
+Deno.test("closed-term lint blocks prototype escapes and decoy scope shadowing (#178)", () => {
+    const blocked: string[] = [
+        `(data) => [].constructor.constructor("return globalThis")()`,
+        `(data) => Object.constructor("return typeof Deno")()`,
+        `(data) => ""["constructor"]`,
+        `(data) => ""["con" + "structor"]`,
+        `(data) => ""[\`con\${"structor"}\`]`,
+        `(data) => ({}).__proto__`,
+        `(data) => Object.getPrototypeOf(() => {})`,
+        `(data) => { const { constructor: F } = []; return F; }`,
+        `(data) => { const { constructor } = []; return constructor; }`,
+        `(data) => { const unused = () => { const fetch = 1; return fetch; }; return typeof fetch; }`,
+        `(data) => { if (data) { const fetch = 1; } return typeof fetch; }`,
+        `(data) => { const f = () => { var Deno = 1; return Deno; }; return typeof Deno; }`,
+        `(data) => { for (const fetch of [1]) {} return typeof fetch; }`,
+        `() => { switch (fetch) { default: let fetch; } }`,
+        `() => { class C { static { var fetch; } } return fetch; }`,
+        `({ data }, stolen = fetch) => { var fetch; return stolen; }`,
+        `() => ({ [fetch](fetch) {} })`,
+        `() => { let F; ({ constructor: F } = Array); return F; }`,
+        `() => { let F; for ({ constructor: F } of [Array]) {} return F; }`,
+        `() => { const k = "constructor"; return Array[k]("return globalThis")(); }`,
+        `() => { const k = "con" + "structor"; return ({})[k]; }`,
+        `() => { const k = "constructor"; const { [k]: F } = Array; return F; }`,
+    ];
+    for (const src of blocked) {
+        let threw = false;
+        try {
+            lintClosedTerm(src, "bypass");
+        } catch {
+            threw = true;
+        }
+        assert(threw, `expected closed-term lint to reject: ${src}`);
+    }
+
+    // Valid lexical scoping and statically safe computed keys still pass
+    lintClosedTerm(
+        `({ data }) => { if (data) { var ok = 1; } const fn = () => ok + helper(); function helper() { return 2; } return fn(); }`,
+        "valid-hoist",
+    );
+    lintClosedTerm(
+        `({ data }) => { const { ["parse"]: p } = JSON; let q; ({ ["parse"]: q } = JSON); function run(s) { return JSON[k](s); } const k = "parse"; return [p, q, run(data.raw)]; }`,
+        "valid-safe-computed-keys",
+    );
+});
+
 // ---------------------------------------------------------------------------
 // compilation
 // ---------------------------------------------------------------------------
